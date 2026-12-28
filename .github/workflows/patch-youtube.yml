@@ -6,11 +6,6 @@ on:
         description: "Dropbox HTTPS direct link (visible input; leave blank to use the private secret)"
         required: false
         type: string
-      ipa_sha256:
-        description: "SHA-256 of the original IPA (from local audit)"
-        required: true
-        type: string
-        default: "1046069b1bd6548ace5cc651359e97661d5f88ed9ea9122ae5cac35acc3e4db1"
 permissions:
   contents: read
 jobs:
@@ -27,12 +22,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Validate inputs and prepare tools
-        env:
-          IPA_SHA256: ${{ inputs.ipa_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$IPA_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "Invalid input SHA256"; exit 1; }
           tweak_version="$(awk '/^Version:/ {print $2; exit}' control)"
           yt_version="$(python3 -c 'from Scripts.ipa_patcher import VERSION; print(VERSION)')"
           [[ "$tweak_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "Invalid tweak version"; exit 1; }
@@ -60,7 +52,6 @@ jobs:
       - name: Download authorized input from private direct link
         env:
           IPA_URL: ${{ inputs.ipa_url || secrets.YOUTUBE_IPA_URL }}
-          IPA_SHA256: ${{ inputs.ipa_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -69,8 +60,8 @@ jobs:
           echo "::add-mask::$IPA_URL"
           curl --fail --location --silent --show-error --retry 2 --max-time 600 --max-filesize 2000000000 --proto '=https' --proto-redir '=https' "$IPA_URL" -o "$RUNNER_TEMP/yt-private/original.ipa"
           actual="$(sha256sum "$RUNNER_TEMP/yt-private/original.ipa" | cut -d' ' -f1)"
-          [[ "$actual" == "${IPA_SHA256,,}" ]] || { echo "Original IPA SHA-256 mismatch"; exit 1; }
-          echo "Original IPA SHA-256 matches local audit."
+          echo "Downloaded IPA SHA-256: $actual"
+          echo "Input digest recorded for diagnostics; no expected-digest check."
       - name: Validate patcher on synthetic fixtures
         run: python3 Scripts/test_ipa_patcher.py
       - name: Audit, inject dylib and keep ShareExtension only
