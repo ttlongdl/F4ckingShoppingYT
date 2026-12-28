@@ -1,0 +1,26 @@
+name: Validate Local IPA Patcher
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Scripts/ipa_patcher.py'
+      - 'Scripts/test_ipa_patcher.py'
+      - '.github/workflows/ipa-patcher.yml'
+  pull_request:
+    paths:
+      - 'Scripts/ipa_patcher.py'
+      - 'Scripts/test_ipa_patcher.py'
+      - '.github/workflows/ipa-patcher.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run synthetic fixture tests (no proprietary IPA)
+        run: python3 Scripts/test_ipa_patcher.py
