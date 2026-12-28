@@ -1,0 +1,43 @@
+name: Build Shopping Blocker
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      THEOS: ${{ github.workspace }}/theos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Theos and toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fakeroot rsync xz-utils libtinfo6
+          sudo update-alternatives --set fakeroot /usr/bin/fakeroot-sysv
+          git clone --quiet --recursive https://github.com/theos/theos.git "$THEOS"
+          git -C "$THEOS" rev-parse HEAD
+          curl -fLsS --retry 3 https://github.com/kabiroberai/swift-toolchain-linux/releases/download/v2.3.0/swift-5.8-ubuntu20.04.tar.xz | tar -xJf - -C "$THEOS/toolchain/"
+          curl -fLsS --retry 3 https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz | tar -xJf - -C "$THEOS/sdks/"
+          curl -fLsS --retry 3 -o "$THEOS/bin/ldid" https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_linux_x86_64
+          chmod +x "$THEOS/bin/ldid"
+          echo "$THEOS/bin" >> "$GITHUB_PATH"
+      - name: Build and verify the three artifacts
+        run: bash Scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: F4ckingShoppingYT
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
