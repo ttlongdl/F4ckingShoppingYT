@@ -15,6 +15,8 @@ import zipfile
 BUNDLE = "com.google.ios.youtube"
 VERSION = "21.51.1"
 NAME = "F4ckingShoppingYT.dylib"
+SHARE_EXTENSION = "ShareExtension.appex"
+SHARE_BUNDLE = BUNDLE + ".ExternalShareExtension"
 LOAD = "@executable_path/Frameworks/" + NAME
 MAX_BINARY = 512 * 1024 * 1024
 DYLIB_COMMANDS = {0xc, 0x18, 0x80000018, 0x8000001f, 0x20, 0x80000023}
@@ -125,6 +127,22 @@ def zip_info(z):
     return root, binary, info, extensions
 
 
+def extension_roots(names, root):
+    """Include extension directory entries even without an Info.plist."""
+    prefix = root + "/PlugIns/"
+    return {n[len(prefix):].split("/", 1)[0] for n in names
+            if n.startswith(prefix) and n[len(prefix):].split("/", 1)[0].endswith(".appex")}
+
+
+def verify_share_extension(z, root, extensions, only=False):
+    expected = root + "/PlugIns/" + SHARE_EXTENSION + "/Info.plist"
+    require(any(e["path"] == expected and e["bundle_id"] == SHARE_BUNDLE
+                for e in extensions), "Expected YouTube ShareExtension is missing or has an unexpected bundle ID")
+    if only:
+        require(extension_roots(z.namelist(), root) == {SHARE_EXTENSION},
+                "Output contains unexpected app extensions")
+
+
 def audit(path):
     with zipfile.ZipFile(path) as z:
         root, binary, info, extensions = zip_info(z)
@@ -155,7 +173,7 @@ def inject(data):
     return modified
 
 
-def patch(source, dylib, output):
+def patch(source, dylib, output, share_only=False):
     require(source.resolve() != output.resolve() and not output.exists(), "Output exists or equals source")
     require(dylib.stat().st_size <= MAX_BINARY, "Unexpected dylib size")
     lib = dylib.read_bytes()
@@ -167,6 +185,7 @@ def patch(source, dylib, output):
     fd, tmpname = tempfile.mkstemp(prefix=".ytpatch-", suffix=".ipa", dir=output.parent)
     os.close(fd)
     tmp = pathlib.Path(tmpname)
+    removed = set()
     try:
         with zipfile.ZipFile(source) as src:
             root, binary, info, extensions = zip_info(src)
@@ -174,10 +193,17 @@ def patch(source, dylib, output):
             require(info.get("CFBundleShortVersionString") == VERSION, "Unexpected YouTube version; audit first")
             destination = root + "/Frameworks/" + NAME
             require(destination not in src.namelist(), "Tweak already in archive")
+            if share_only:
+                verify_share_extension(src, root, extensions)
+                removed = extension_roots(src.namelist(), root) - {SHARE_EXTENSION}
+            removed_paths = {root + "/PlugIns/" + name for name in removed}
             modified = inject(src.read(binary))
             with zipfile.ZipFile(tmp, "w", allowZip64=True) as dst:
                 dst.comment = src.comment
                 for entry in src.infolist():
+                    if any(entry.filename == path or entry.filename.startswith(path + "/")
+                           for path in removed_paths):
+                        continue
                     if entry.filename == binary:
                         dst.writestr(entry, modified)
                     else:
@@ -190,12 +216,17 @@ def patch(source, dylib, output):
                 dst.writestr(entry, lib)
         with zipfile.ZipFile(tmp) as z:
             require(z.testzip() is None, "Archive CRC check failed")
+            if share_only:
+                out_root, _, _, out_extensions = zip_info(z)
+                verify_share_extension(z, out_root, out_extensions, only=True)
             require(z.read(destination) == lib, "Dylib verification failed")
             require(macho(z.read(binary))["dependencies"].count(LOAD) == 1, "Load verification failed")
         os.link(tmp, output)  # atomic, no overwrite
     finally:
         tmp.unlink(missing_ok=True)
     print(json.dumps({"output": str(output), "sha256": sha(output), "dylib_sha256": sha(dylib),
+                      "extension_policy": "share-only" if share_only else "preserve-all",
+                      "removed_extensions": sorted(removed),
                       "status": "PATCHED_UNSIGNED", "signing": "Re-sign entire IPA using Feather; original signature is invalid."}, indent=2))
 
 
@@ -208,12 +239,13 @@ def main():
     b.add_argument("ipa", type=pathlib.Path)
     b.add_argument("--dylib", required=True, type=pathlib.Path)
     b.add_argument("--output", required=True, type=pathlib.Path)
+    b.add_argument("--share-only", action="store_true", help="Keep only YouTube ShareExtension in PlugIns")
     args = p.parse_args()
     try:
         if args.command == "audit":
             print(json.dumps(audit(args.ipa), indent=2))
         else:
-            patch(args.ipa, args.dylib, args.output)
+            patch(args.ipa, args.dylib, args.output, share_only=args.share_only)
     except (OSError, ValueError, KeyError, zipfile.BadZipFile, struct.error) as e:
         p.exit(1, f"STOP: {e}\n")
 

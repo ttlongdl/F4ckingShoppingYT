@@ -20,8 +20,11 @@ python3 Scripts/ipa_patcher.py patch ~/Downloads/com.google.ios.youtube_21.51.1_
 Run audit first. The patcher deliberately supports only thin ordinary arm64
 Mach-O, explicit cryptid=0, exact bundle/version and sufficient verified zeroed
 header space. It fails closed for other inputs; it never decrypts or resizes
-the executable, overwrites the original, changes bundle IDs/extensions, or
-signs anything. It adds one LC_LOAD_DYLIB and a copy of the supplied dylib
+the executable, overwrites the original, changes bundle IDs, or signs anything. By default it
+preserves extensions; pass `--share-only` to retain only `ShareExtension.appex`
+(expected bundle ID `com.google.ios.youtube.ExternalShareExtension`) under
+`PlugIns`. The direct-link workflow always uses this option and refuses to
+export if the expected extension is missing or any other extension remains. It adds one LC_LOAD_DYLIB and a copy of the supplied dylib
 inside the main app's Frameworks. Existing code signatures are invalid after
 patching: re-sign the whole output with Feather using your own certificate;
 do not inject the dylib again. Provisioning, entitlements, extensions, and
@@ -34,4 +37,4 @@ back up app data; do not upload either proprietary IPA to GitHub.
 
 ## Optional direct-link workflow
 
-Run `Build YouTube IPA (latest tweak)` manually on main. Paste an HTTPS direct link to an authorized IPA, or leave the URL field blank to use the private repository secret `YOUTUBE_IPA_URL`. A workflow input may be visible to people who can inspect the run; the secret is preferred for private links. The original IPA SHA-256 must match the local audit. The job calls the repository's own `Build Shopping Blocker` workflow and injects the standalone dylib extracted from the rootless DEB of that same run, using the version from `control`. No manual run ID is needed. The `IPA_OUTPUT_PASSWORD` secret must contain at least 16 characters; configure it once. Only the encrypted `.7z` containing the unsigned IPA is uploaded for one day; no release is created. Download and decrypt locally, then sign using Feather. Cloud Actions processes the IPA in plaintext temporarily; for no cloud exposure use the local patcher instead.
+Run `Build YouTube IPA (latest tweak)` manually on main. Paste an HTTPS direct link to an authorized IPA, or leave the URL field blank to use the private repository secret `YOUTUBE_IPA_URL`. A workflow input may be visible to people who can inspect the run; the secret is preferred for private links. The original IPA SHA-256 must match the local audit. The job calls the repository's own `Build Shopping Blocker` workflow and injects the standalone dylib extracted from the rootless DEB of that same run, using the version from `control`. No manual run ID is needed. Intents, notification content/service and WidgetKit extensions are removed from the patched IPA; ShareExtension is retained unmodified. Their associated system integrations may be unavailable. The `IPA_OUTPUT_PASSWORD` secret must contain at least 16 characters; configure it once. Only the encrypted `.7z` containing the unsigned IPA is uploaded for one day; no release is created. Download and decrypt locally, then sign using Feather. Cloud Actions processes the IPA in plaintext temporarily; for no cloud exposure use the local patcher instead.

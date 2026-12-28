@@ -55,6 +55,53 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inject(data)
 
+    def test_share_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = pathlib.Path(temp)
+            original, dylib = p/"original.ipa", p/"tweak.dylib"
+            root = "Payload/YouTube.app/"
+            share = root+"PlugIns/ShareExtension.appex/"
+            others = ["IntentsExtension", "NotificationContentExtension",
+                      "NotificationServiceExtension", "WidgetKitExtension", "OtherExtension"]
+            with zipfile.ZipFile(original, "w") as z:
+                z.writestr(root+"Info.plist", plistlib.dumps(dict(CFBundleIdentifier=BUNDLE, CFBundleExecutable="YouTube", CFBundleShortVersionString=VERSION)))
+                z.writestr(root+"YouTube", binary())
+                z.writestr(share+"Info.plist", plistlib.dumps(dict(CFBundleIdentifier=BUNDLE+".ExternalShareExtension")))
+                z.writestr(share+"ShareExtension", b"unchanged share binary")
+                z.writestr(share+"Resources/asset", b"unchanged share resource")
+                for name in others:
+                    path = root+"PlugIns/"+name+".appex/"
+                    z.writestr(path, b"")
+                    z.writestr(path+"nested/resource", b"remove")
+                    if name != "OtherExtension":
+                        z.writestr(path+"Info.plist", plistlib.dumps(dict(CFBundleIdentifier=BUNDLE+"."+name)))
+                z.writestr(root+"PlugIns/other.txt", b"keep")
+            dylib.write_bytes(binary(6))
+            pristine = original.read_bytes()
+            out = p/"share-only.ipa"
+            with contextlib.redirect_stdout(io.StringIO()):
+                patch(original, dylib, out, share_only=True)
+            self.assertEqual(original.read_bytes(), pristine)
+            self.assertEqual([x["bundle_id"] for x in audit(out)["extensions"]], [BUNDLE+".ExternalShareExtension"])
+            with zipfile.ZipFile(out) as z:
+                self.assertEqual(z.read(share+"ShareExtension"), b"unchanged share binary")
+                self.assertEqual(z.read(share+"Resources/asset"), b"unchanged share resource")
+                self.assertEqual(z.read(root+"PlugIns/other.txt"), b"keep")
+                self.assertFalse(any(root+"PlugIns/"+name+".appex" in n for n in z.namelist() for name in others))
+
+    def test_missing_share_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            p = pathlib.Path(temp)
+            original, dylib, out = p/"original.ipa", p/"tweak.dylib", p/"output.ipa"
+            root = "Payload/YouTube.app/"
+            with zipfile.ZipFile(original, "w") as z:
+                z.writestr(root+"Info.plist", plistlib.dumps(dict(CFBundleIdentifier=BUNDLE, CFBundleExecutable="YouTube", CFBundleShortVersionString=VERSION)))
+                z.writestr(root+"YouTube", binary())
+            dylib.write_bytes(binary(6))
+            with self.assertRaisesRegex(ValueError, "ShareExtension"):
+                patch(original, dylib, out, share_only=True)
+            self.assertFalse(out.exists())
+
     def test_package_and_audit(self):
         with tempfile.TemporaryDirectory() as temp:
             p = pathlib.Path(temp)
@@ -73,6 +120,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(original.read_bytes(), pristine)
             result = audit(output)
             self.assertTrue(result["injected_dylib"])
+            self.assertEqual([e["bundle_id"] for e in result["extensions"]], [BUNDLE+".Foo"])
             self.assertEqual(result["mach_o"]["dependencies"], [LOAD])
             with zipfile.ZipFile(output) as z:
                 self.assertEqual(z.read(root+"resources/example"), b"unmodified")

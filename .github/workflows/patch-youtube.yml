@@ -75,12 +75,15 @@ jobs:
           actual="$(sha256sum "$RUNNER_TEMP/yt-private/original.ipa" | cut -d' ' -f1)"
           [[ "$actual" == "${IPA_SHA256,,}" ]] || { echo "Original IPA SHA-256 mismatch"; exit 1; }
           echo "Original IPA SHA-256 matches local audit."
-      - name: Audit and inject standalone dylib
+      - name: Validate patcher on synthetic fixtures
+        run: python3 Scripts/test_ipa_patcher.py
+      - name: Audit, inject dylib and keep ShareExtension only
         shell: bash
         run: |
           set -euo pipefail
           python3 Scripts/ipa_patcher.py audit "$RUNNER_TEMP/yt-private/original.ipa"
           python3 Scripts/ipa_patcher.py patch "$RUNNER_TEMP/yt-private/original.ipa" \
+            --share-only \
             --dylib "$RUNNER_TEMP/yt-tweak/F4ckingShoppingYT-v$TWEAK_VERSION.dylib" \
             --output "$RUNNER_TEMP/yt-private/${IPA_BASENAME}-unsigned.ipa"
       - name: Encrypt result for personal download
