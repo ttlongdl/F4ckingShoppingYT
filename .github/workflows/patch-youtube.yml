@@ -1,10 +1,10 @@
-name: Build YouTube IPA (private direct link)
+name: Build YouTube IPA (latest tweak)
 on:
   workflow_dispatch:
     inputs:
-      build_run_id:
-        description: "Successful Build Shopping Blocker run ID (the tested dylib artifact)"
-        required: true
+      ipa_url:
+        description: "Dropbox HTTPS direct link (visible input; leave blank to use the private secret)"
+        required: false
         type: string
       ipa_sha256:
         description: "SHA-256 of the original IPA (from local audit)"
@@ -13,9 +13,11 @@ on:
         default: "1046069b1bd6548ace5cc651359e97661d5f88ed9ea9122ae5cac35acc3e4db1"
 permissions:
   contents: read
-  actions: read
 jobs:
+  build_tweak:
+    uses: ./.github/workflows/build.yml
   patch:
+    needs: build_tweak
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -24,47 +26,51 @@ jobs:
           persist-credentials: false
       - name: Validate inputs and prepare tools
         env:
-          BUILD_RUN_ID: ${{ inputs.build_run_id }}
           IPA_SHA256: ${{ inputs.ipa_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$BUILD_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid build run ID"; exit 1; }
           [[ "$IPA_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "Invalid input SHA256"; exit 1; }
           if ! command -v 7z >/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends p7zip-full
           fi
+          tweak_version="$(awk '/^Version:/ {print $2; exit}' control)"
+          yt_version="$(python3 -c 'from Scripts.ipa_patcher import VERSION; print(VERSION)')"
+          [[ "$tweak_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "Invalid tweak version"; exit 1; }
+          [[ "$yt_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid target version"; exit 1; }
+          echo "TWEAK_VERSION=$tweak_version" >> "$GITHUB_ENV"
+          echo "IPA_BASENAME=YouTube-${yt_version}-F4ckingShoppingYT-v${tweak_version}" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/yt-private" "$RUNNER_TEMP/yt-encrypted"
-      - name: Fetch exact tested build artifact
+      - name: Fetch dylib from this run
         uses: actions/download-artifact@v4
         with:
           name: F4ckingShoppingYT
-          run-id: ${{ inputs.build_run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/yt-tweak
       - name: Verify dylib checksum
         run: |
           python3 - <<'PY'
           import hashlib, os, pathlib
           p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "yt-tweak"
-          name = "F4ckingShoppingYT-v0.1.0.dylib"
+          name = f"F4ckingShoppingYT-v{os.environ['TWEAK_VERSION']}.dylib"
           rows = [x.split() for x in (p / "SHA256SUMS.txt").read_text().splitlines()]
           matches = [r[0] for r in rows if len(r) == 2 and r[1].lstrip("*") == name]
           if len(matches) != 1 or hashlib.sha256((p / name).read_bytes()).hexdigest() != matches[0]:
               raise SystemExit("Dylib checksum mismatch")
-          print("Verified tested artifact dylib SHA256:", matches[0])
+          print("Verified same-run artifact dylib SHA256:", matches[0])
           PY
       - name: Download authorized input from private direct link
         env:
-          IPA_URL: ${{ secrets.YOUTUBE_IPA_URL }}
+          IPA_URL: ${{ inputs.ipa_url || secrets.YOUTUBE_IPA_URL }}
           IPA_SHA256: ${{ inputs.ipa_sha256 }}
           OUTPUT_PASSWORD: ${{ secrets.IPA_OUTPUT_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$IPA_URL" == https://* ]] || { echo "Set YOUTUBE_IPA_URL to an HTTPS direct download URL in Actions secrets."; exit 1; }
+          [[ "$IPA_URL" == https://* ]] || { echo "Enter an HTTPS direct link or set YOUTUBE_IPA_URL in Actions secrets."; exit 1; }
           [[ ${#OUTPUT_PASSWORD} -ge 16 ]] || { echo "Set an IPA_OUTPUT_PASSWORD secret of at least 16 characters."; exit 1; }
+          [[ "$IPA_URL" != *$'\n'* && "$IPA_URL" != *$'\r'* ]] || { echo "Invalid URL"; exit 1; }
+          echo "::add-mask::$IPA_URL"
           curl --fail --location --silent --show-error --retry 2 --max-time 600 --max-filesize 2000000000 --proto '=https' --proto-redir '=https' "$IPA_URL" -o "$RUNNER_TEMP/yt-private/original.ipa"
           actual="$(sha256sum "$RUNNER_TEMP/yt-private/original.ipa" | cut -d' ' -f1)"
           [[ "$actual" == "${IPA_SHA256,,}" ]] || { echo "Original IPA SHA-256 mismatch"; exit 1; }
@@ -75,8 +81,8 @@ jobs:
           set -euo pipefail
           python3 Scripts/ipa_patcher.py audit "$RUNNER_TEMP/yt-private/original.ipa"
           python3 Scripts/ipa_patcher.py patch "$RUNNER_TEMP/yt-private/original.ipa" \
-            --dylib "$RUNNER_TEMP/yt-tweak/F4ckingShoppingYT-v0.1.0.dylib" \
-            --output "$RUNNER_TEMP/yt-private/YouTube-21.51.1-F4ckingShoppingYT-v0.1.0-unsigned.ipa"
+            --dylib "$RUNNER_TEMP/yt-tweak/F4ckingShoppingYT-v$TWEAK_VERSION.dylib" \
+            --output "$RUNNER_TEMP/yt-private/${IPA_BASENAME}-unsigned.ipa"
       - name: Encrypt result for personal download
         env:
           OUTPUT_PASSWORD: ${{ secrets.IPA_OUTPUT_PASSWORD }}
@@ -84,16 +90,16 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/yt-private"
-          7z a -t7z -mhe=on -mx=0 "-p$OUTPUT_PASSWORD" "$RUNNER_TEMP/yt-encrypted/YouTube-21.51.1-F4ckingShoppingYT-v0.1.0.7z" YouTube-21.51.1-F4ckingShoppingYT-v0.1.0-unsigned.ipa
-          7z t "-p$OUTPUT_PASSWORD" "$RUNNER_TEMP/yt-encrypted/YouTube-21.51.1-F4ckingShoppingYT-v0.1.0.7z"
+          7z a -t7z -mhe=on -mx=0 "-p$OUTPUT_PASSWORD" "$RUNNER_TEMP/yt-encrypted/${IPA_BASENAME}.7z" "${IPA_BASENAME}-unsigned.ipa"
+          7z t "-p$OUTPUT_PASSWORD" "$RUNNER_TEMP/yt-encrypted/${IPA_BASENAME}.7z"
       - name: Upload encrypted artifact only
         uses: actions/upload-artifact@v4
         with:
-          name: YouTube-21.51.1-F4ckingShoppingYT-encrypted
+          name: ${{ env.IPA_BASENAME }}-encrypted
           path: ${{ runner.temp }}/yt-encrypted/*.7z
           if-no-files-found: error
           retention-days: 1
       - name: Remove temporary plaintext IPA files
         if: always()
         shell: bash
-        run: rm -f "$RUNNER_TEMP/yt-private/original.ipa" "$RUNNER_TEMP/yt-private/YouTube-21.51.1-F4ckingShoppingYT-v0.1.0-unsigned.ipa"
+        run: rm -rf -- "$RUNNER_TEMP/yt-private"
