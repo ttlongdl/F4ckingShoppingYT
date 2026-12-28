@@ -18,6 +18,8 @@ jobs:
     uses: ./.github/workflows/build.yml
   patch:
     needs: build_tweak
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -31,17 +33,13 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$IPA_SHA256" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "Invalid input SHA256"; exit 1; }
-          if ! command -v 7z >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends p7zip-full
-          fi
           tweak_version="$(awk '/^Version:/ {print $2; exit}' control)"
           yt_version="$(python3 -c 'from Scripts.ipa_patcher import VERSION; print(VERSION)')"
           [[ "$tweak_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "Invalid tweak version"; exit 1; }
           [[ "$yt_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid target version"; exit 1; }
           echo "TWEAK_VERSION=$tweak_version" >> "$GITHUB_ENV"
           echo "IPA_BASENAME=YouTube-${yt_version}-F4ckingShoppingYT-v${tweak_version}" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/yt-private" "$RUNNER_TEMP/yt-encrypted"
+          mkdir -p "$RUNNER_TEMP/yt-private"
       - name: Fetch dylib from this run
         uses: actions/download-artifact@v4
         with:
@@ -63,12 +61,10 @@ jobs:
         env:
           IPA_URL: ${{ inputs.ipa_url || secrets.YOUTUBE_IPA_URL }}
           IPA_SHA256: ${{ inputs.ipa_sha256 }}
-          OUTPUT_PASSWORD: ${{ secrets.IPA_OUTPUT_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$IPA_URL" == https://* ]] || { echo "Enter an HTTPS direct link or set YOUTUBE_IPA_URL in Actions secrets."; exit 1; }
-          [[ ${#OUTPUT_PASSWORD} -ge 16 ]] || { echo "Set an IPA_OUTPUT_PASSWORD secret of at least 16 characters."; exit 1; }
           [[ "$IPA_URL" != *$'\n'* && "$IPA_URL" != *$'\r'* ]] || { echo "Invalid URL"; exit 1; }
           echo "::add-mask::$IPA_URL"
           curl --fail --location --silent --show-error --retry 2 --max-time 600 --max-filesize 2000000000 --proto '=https' --proto-redir '=https' "$IPA_URL" -o "$RUNNER_TEMP/yt-private/original.ipa"
@@ -86,22 +82,18 @@ jobs:
             --share-only \
             --dylib "$RUNNER_TEMP/yt-tweak/F4ckingShoppingYT-v$TWEAK_VERSION.dylib" \
             --output "$RUNNER_TEMP/yt-private/${IPA_BASENAME}-unsigned.ipa"
-      - name: Encrypt result for personal download
+      - name: Save unsigned IPA to unpublished draft release
         env:
-          OUTPUT_PASSWORD: ${{ secrets.IPA_OUTPUT_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/yt-private"
-          7z a -t7z -mhe=on -mx=0 "-p$OUTPUT_PASSWORD" "$RUNNER_TEMP/yt-encrypted/${IPA_BASENAME}.7z" "${IPA_BASENAME}-unsigned.ipa"
-          7z t "-p$OUTPUT_PASSWORD" "$RUNNER_TEMP/yt-encrypted/${IPA_BASENAME}.7z"
-      - name: Upload encrypted artifact only
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.IPA_BASENAME }}-encrypted
-          path: ${{ runner.temp }}/yt-encrypted/*.7z
-          if-no-files-found: error
-          retention-days: 1
+          file="$RUNNER_TEMP/yt-private/${IPA_BASENAME}-unsigned.ipa"
+          tag="ipa-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          url="$(gh release create "$tag" "$file" --repo "$GITHUB_REPOSITORY" \
+            --draft --target "$GITHUB_SHA" --title "${IPA_BASENAME} (private draft #${GITHUB_RUN_ID})" \
+            --notes "Personal unsigned IPA. Keep this release unpublished. Sign with Feather; ShareExtension only.")"
+          printf 'Download unsigned IPA from the [unpublished draft release](%s). Do not publish.\n' "$url" >> "$GITHUB_STEP_SUMMARY"
       - name: Remove temporary plaintext IPA files
         if: always()
         shell: bash
