@@ -31,3 +31,7 @@ The ZIP CRC and injected load command/dylib are checked before output is
 made visible. A synthetic test suite checks the normal patch and rejection
 paths, not iOS launch or real IPA compatibility. Keep the original IPA and
 back up app data; do not upload either proprietary IPA to GitHub.
+
+## Optional direct-link workflow
+
+The manual `Build YouTube IPA (private direct link)` workflow downloads the authorized input from the Actions repository secret `YOUTUBE_IPA_URL` (HTTPS Dropbox direct-download link), checks the exact input SHA-256, and fetches the `F4ckingShoppingYT` artifact from a specified successful build run ID. The separate secret `IPA_OUTPUT_PASSWORD` must contain at least 16 characters. Only the encrypted `.7z` containing the unsigned IPA is uploaded for one day; no release is created. Download and decrypt locally, then sign using Feather. The link and password must not be passed as workflow inputs or committed. Cloud Actions processes the IPA in plaintext temporarily; for no cloud exposure use the local patcher instead.
