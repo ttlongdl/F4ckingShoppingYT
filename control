@@ -1,6 +1,6 @@
 Package: com.ttlongdl.f4ckingshoppingyt
 Name: F4ckingShoppingYT
-Version: 0.1.0
+Version: 0.1.1
 Architecture: iphoneos-arm64
 Description: Hide YouTube Shopping overlays without changing Premium or playback.
 Maintainer: ttlongdl

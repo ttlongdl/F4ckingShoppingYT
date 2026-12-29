@@ -9,6 +9,11 @@ F4ckingShoppingYT_FILES = Sources/Entry.mm Sources/HookRuntime.mm Sources/Shoppi
 F4ckingShoppingYT_CFLAGS = -fobjc-arc -Wall -Wextra -Werror=return-type
 F4ckingShoppingYT_CCFLAGS = -std=c++17
 F4ckingShoppingYT_FRAMEWORKS = Foundation UIKit
+# Build the login module only for the standalone IPA dylib.
+ifeq ($(IPA_LOGIN),1)
+F4ckingShoppingYT_FILES += Sources/SideloadLogin.mm
+F4ckingShoppingYT_FRAMEWORKS += Security
+endif
 F4ckingShoppingYT_LDFLAGS = -Wl,-install_name,@rpath/F4ckingShoppingYT.dylib
 F4ckingShoppingYT_INSTALL_PATH = /Library/MobileSubstrate/DynamicLibraries
 

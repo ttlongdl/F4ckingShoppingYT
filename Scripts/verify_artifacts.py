@@ -41,6 +41,9 @@ def verify_macho(data):
 def main():
     standalone = (DIST / f"{NAME}-v{VERSION}.dylib").read_bytes()
     verify_macho(standalone)
+    marker = b"F4ckingShoppingYT_IPA_KEYCHAIN_V1"
+    assert marker in standalone, "IPA-only module missing"
+    assert b"/System/Library/Frameworks/Security.framework/Security" in standalone, "IPA Security linkage missing"
     for scheme, architecture, prefix in [
         ("rootless", "iphoneos-arm64", "var/jb"),
         ("roothide", "iphoneos-arm64e", ""),
@@ -55,8 +58,9 @@ def main():
             base = pathlib.Path(temp) / prefix / "Library/MobileSubstrate/DynamicLibraries"
             dylib = (base / f"{NAME}.dylib").read_bytes()
             verify_macho(dylib)
-            if scheme == "rootless":
-                assert dylib == standalone
+            assert marker not in dylib, f"IPA-only module leaked into {scheme}"
+            assert b"/System/Library/Frameworks/Security.framework/Security" not in dylib, f"Unexpected Security linkage in {scheme}"
+            assert dylib != standalone
             with (base / f"{NAME}.plist").open("rb") as handle:
                 assert plistlib.load(handle) == {"Filter": {"Bundles": ["com.google.ios.youtube"]}}
             actual = {str(p.relative_to(temp)) for p in pathlib.Path(temp).rglob("*") if p.is_file()}
