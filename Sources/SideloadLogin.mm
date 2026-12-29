@@ -6,7 +6,7 @@
 #import <dlfcn.h>
 
 static NSString *const kProbeService = @"com.ttlongdl.f4ckingshoppingyt.keychain-probe";
-static NSString *const kMarker = @"F4ckingShoppingYT_IPA_KEYCHAIN_V1";
+static NSString *const kMarker = @"F4ckingShoppingYT_IPA_KEYCHAIN_V2";
 
 // Ask Security.framework which group a new, unique, non-secret item belongs to.
 // Delete exactly this probe, never an existing account or service.
@@ -28,13 +28,60 @@ static NSString *ProbeGroup(NSString *requestedGroup, OSStatus *statusOut) {
     id value = [attributes isKindOfClass:NSDictionary.class]
         ? attributes[(__bridge id)kSecAttrAccessGroup] : nil;
     NSString *group = [value isKindOfClass:NSString.class] ? value : nil;
-    if (group.length) identity[(__bridge id)kSecAttrAccessGroup] = group;
+    // Keep the original query scope: a wildcard returned by the default probe
+    // is not necessarily accepted when explicitly supplied to Security.
+    // The random service/account pair identifies only our disposable item.
+    // For an explicit candidate, identity already contains that exact group.
+    OSStatus readStatus = errSecSuccess;
+    BOOL readMatches = YES;
+    if (requestedGroup) {
+        NSMutableDictionary *query = [identity mutableCopy];
+        query[(__bridge id)kSecReturnData] = @YES;
+        CFTypeRef readRaw = NULL;
+        readStatus = SecItemCopyMatching((__bridge CFDictionaryRef)query, &readRaw);
+        id readData = CFBridgingRelease(readRaw);
+        readMatches = readStatus == errSecSuccess &&
+            [readData isKindOfClass:NSData.class] &&
+            [readData isEqualToData:[@"probe" dataUsingEncoding:NSUTF8StringEncoding]];
+    }
     OSStatus deleted = SecItemDelete((__bridge CFDictionaryRef)identity);
     if (deleted != errSecSuccess && deleted != errSecItemNotFound) {
         NSLog(@"[%@] probe cleanup failed (%d); using original behavior", kMarker, (int)deleted);
         return nil;
     }
+    if (!readMatches) {
+        if (statusOut) *statusOut = readStatus;
+        NSLog(@"[%@] explicit probe read verification failed (%d)", kMarker, (int)readStatus);
+        return nil;
+    }
     return group;
+}
+
+// Read only the current process's signing entitlement. SecTask is resolved
+// dynamically because availability varies across iOS signing environments.
+static NSString *SignedApplicationID(void) {
+    using CreateTask = CFTypeRef (*)(CFAllocatorRef);
+    using CopyEntitlement = CFTypeRef (*)(CFTypeRef, CFStringRef, CFErrorRef *);
+    auto create = reinterpret_cast<CreateTask>(dlsym(RTLD_DEFAULT, "SecTaskCreateFromSelf"));
+    auto copy = reinterpret_cast<CopyEntitlement>(dlsym(RTLD_DEFAULT, "SecTaskCopyValueForEntitlement"));
+    if (!create || !copy) return nil;
+    CFTypeRef task = create(kCFAllocatorDefault);
+    if (!task) return nil;
+    CFTypeRef raw = copy(task, CFSTR("application-identifier"), nullptr);
+    CFRelease(task);
+    id value = CFBridgingRelease(raw);
+    return [value isKindOfClass:NSString.class] ? value : nil;
+}
+
+// Never use wildcard groups, Google-owned groups or unrelated/shared groups.
+static BOOL IsAppSpecificGroup(NSString *group, NSString *bundleID) {
+    if (!group.length || !bundleID.length || [group containsString:@"*"]) return NO;
+    NSString *suffix = [@"." stringByAppendingString:bundleID];
+    if (![group hasSuffix:suffix] || group.length != 10 + suffix.length) return NO;
+    NSString *prefix = [group substringToIndex:10];
+    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"] invertedSet];
+    return ![prefix isEqualToString:@"EQHXZ8M8AV"] &&
+        [prefix rangeOfCharacterFromSet:invalid].location == NSNotFound;
 }
 
 static NSString *AppSpecificGroup(void) {
@@ -50,29 +97,34 @@ static NSString *AppSpecificGroup(void) {
         if (attempts >= 4 || (attempts && now - lastAttempt < 1.0)) return nil;
         ++attempts;
         lastAttempt = now;
+
+        NSString *bundleID = NSBundle.mainBundle.bundleIdentifier;
+        NSString *signedID = SignedApplicationID();
         OSStatus defaultStatus = errSecSuccess;
         NSString *actual = ProbeGroup(nil, &defaultStatus);
-        NSString *team = [[actual componentsSeparatedByString:@"."] firstObject];
-        NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"] invertedSet];
-        NSString *bundleID = NSBundle.mainBundle.bundleIdentifier;
-        if (team.length == 10 && ![team isEqualToString:@"EQHXZ8M8AV"] &&
-            [team rangeOfCharacterFromSet:invalid].location == NSNotFound &&
-            [bundleID isEqualToString:@"com.google.ios.youtube"]) {
-            NSString *expected = [NSString stringWithFormat:@"%@.%@", team, bundleID];
-            // Never point account data at a wildcard/shared group. Explicitly
-            // validate that this signing identity can actually use its own group.
-            OSStatus explicitStatus = errSecSuccess;
-            NSString *verified = [actual isEqualToString:expected] ? actual : ProbeGroup(expected, &explicitStatus);
-            if ([verified isEqualToString:expected]) {
-                cached = [expected copy];
-                NSLog(@"[%@] app-specific keychain group verified", kMarker);
-                return cached;
-            }
-            NSLog(@"[%@] app-specific group unavailable (%d)", kMarker, (int)explicitStatus);
-        } else {
-            NSLog(@"[%@] default group probe unavailable or unexpected (%d)", kMarker, (int)defaultStatus);
+        BOOL signedSpecific = IsAppSpecificGroup(signedID, bundleID);
+        BOOL defaultSpecific = IsAppSpecificGroup(actual, bundleID);
+        NSLog(@"[%@] entitlement app-specific=%d default app-specific=%d default wildcard=%d default status=%d",
+              kMarker, signedSpecific, defaultSpecific, [actual containsString:@"*"], (int)defaultStatus);
+
+        // Prefer the app identifier from the running signature; a default
+        // group can have a different prefix or be a shared wildcard.
+        // Don't substitute the default if it disagrees with a known App ID.
+        NSString *candidate = signedSpecific ? signedID :
+            (!signedID.length && defaultSpecific ? actual : nil);
+        if (!candidate) {
+            NSLog(@"[%@] no app-scoped signing group; original behavior retained", kMarker);
+            return nil;
         }
-        return nil;
+        OSStatus status = errSecSuccess;
+        NSString *verified = ProbeGroup(candidate, &status);
+        if (![verified isEqualToString:candidate]) {
+            NSLog(@"[%@] app-specific group unavailable (%d); original behavior retained", kMarker, (int)status);
+            return nil;
+        }
+        cached = [candidate copy];
+        NSLog(@"[%@] app-specific keychain group verified", kMarker);
+        return cached;
     }
 }
 

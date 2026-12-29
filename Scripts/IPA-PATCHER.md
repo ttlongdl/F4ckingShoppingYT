@@ -13,8 +13,8 @@ artifact (verify its SHA256SUMS.txt first).
 ```sh
 python3 Scripts/ipa_patcher.py audit ~/Downloads/com.google.ios.youtube_21.51.1_decrypted.ipa
 python3 Scripts/ipa_patcher.py patch ~/Downloads/com.google.ios.youtube_21.51.1_decrypted.ipa \
-  --dylib ~/Downloads/F4ckingShoppingYT-v0.1.1.dylib \
-  --output ~/Downloads/YouTube-21.51.1-F4ckingShoppingYT-v0.1.1-unsigned.ipa
+  --dylib ~/Downloads/F4ckingShoppingYT-v0.1.2.dylib \
+  --output ~/Downloads/YouTube-21.51.1-F4ckingShoppingYT-v0.1.2-unsigned.ipa
 ```
 
 Run audit first. The patcher deliberately supports only thin ordinary arm64

@@ -4,9 +4,9 @@
 
 An independent iOS tweak focused on the YouTube player Shopping overlay ("View products" / "Xem sản phẩm"). No network, Premium entitlement, ordinary video ads, playback or audio modifications. The standalone IPA variant has experimental app-scoped Keychain compatibility for session persistence. Not affiliated with Google or YouTube.
 
-## v0.1.1 — experimental
+## v0.1.2 — experimental
 
-New only for the standalone IPA dylib: verifies an app-specific Keychain group using a randomly named, disposable non-secret probe and uses it for compatible SSO methods. If the signing identity cannot access such a group, original behavior is retained. No Google credentials are inspected or exported. iOS/Feather runtime testing is pending.
+IPA-only revision: prefers the running signature's application identifier over the inferred default group and verifies a disposable non-secret write/read/delete probe. Wildcard and shared groups are rejected, and no Google credentials are inspected or exported. If Feather grants only a wildcard/shared group, configure a profile-authorized, app-specific Keychain group in the signer; this tweak cannot grant missing entitlements. v0.1.1 reproduced -34018 on iOS 27.3; v0.1.2 runtime testing is pending. Filter logs by `F4ckingShoppingYT_IPA_KEYCHAIN_V2`.
 
 ## Shopping functionality (unchanged since v0.1.0)
 
@@ -16,15 +16,15 @@ New only for the standalone IPA dylib: verifies an app-specific Keychain group u
 - Shopping engagement panel prevention. No Settings screen, no background service.
 - No Substrate/ElleKit linkage in the dylib itself (jailbreak packages need an installed tweak loader).
 
-Targets iOS 15+ arm64; hook names audited against YTKACE v1.3.2 / YouTube 21.51.1, Shopping functionality reported working on iPhone 15 JB and signed IPA; the new IPA-only login module is not yet device-tested. Private YouTube selectors may change. A missing or incompatible selector is skipped; a semantic change may still cause a crash or missed overlay.
+Targets iOS 15+ arm64; hook names audited against YTKACE v1.3.2 / YouTube 21.51.1, Shopping functionality reported working on iPhone 15 JB and signed IPA; v0.1.1 login module ran but failed its app-scoped Keychain probe; v0.1.2 is pending device testing. Private YouTube selectors may change. A missing or incompatible selector is skipped; a semantic change may still cause a crash or missed overlay.
 
 ## Build
 
 GitHub Actions: open the latest successful **Build Shopping Blocker** run and download the F4ckingShoppingYT artifact. It contains:
 
-- F4ckingShoppingYT-v0.1.1-rootless.deb (Dopamine rootless)
-- F4ckingShoppingYT-v0.1.1-roothide.deb (experimental, jbroot layout)
-- F4ckingShoppingYT-v0.1.1.dylib (standalone arm64 for sideload, includes experimental Keychain compatibility)
+- F4ckingShoppingYT-v0.1.2-rootless.deb (Dopamine rootless)
+- F4ckingShoppingYT-v0.1.2-roothide.deb (experimental, jbroot layout)
+- F4ckingShoppingYT-v0.1.2.dylib (standalone arm64 for sideload, includes experimental Keychain compatibility)
 - SHA256SUMS.txt, LICENSE and third-party notices
 
 Local build on a Linux Theos setup with iOS SDK, ldid, dpkg-deb and Python 3: `THEOS="$HOME/theos" bash Scripts/build.sh`. Finite command; terminates or reports failure. CI uses the same toolchain setup pattern as the maintainer's Facebook-Plus build; Theos and the SDK release are not fully commit/checksum pinned.
